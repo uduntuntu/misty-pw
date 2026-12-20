@@ -1,10 +1,11 @@
 use misty_pw::{DEFAULT_MAX, Generator, Language, random, wordlist::Wordlist};
 use std::io::{self, Write};
 
-const HELP: &str = "Usage: misty-pw [-e|--english | -u|--urdu] [-m|--max-length <u8>] [-c|--count [<u8>]]\n\
+const HELP: &str = "Usage: misty-pw [-e|--english | -u|--urdu] [-m|--max-length <u8>] [-c|--count [<u8>]] [-v|--verbose]\n\
     Default: one Finnish passphrase, 35–52 Unicode scalar values.\n\
     -u uses native Urdu script; output is in logical Unicode order.\n\
     -c without a value generates 35; explicit count must be 1–100.\n\
+    -v or an explicit -c reports strength on stderr.\n\
     Strength summary: minimum nominal character-space bits and\n\
     worst-case recipe min-entropy bits per generated passphrase.";
 
@@ -13,6 +14,7 @@ struct Options {
     language: Option<Language>,
     max: Option<u8>,
     count: Option<u8>,
+    verbose: bool,
 }
 
 fn number(name: &str, value: &str) -> Result<u8, String> {
@@ -31,6 +33,9 @@ fn parse() -> Result<Option<Options>, String> {
             .map_or((arg.as_str(), None), |(a, b)| (a, Some(b)));
         match flag {
             "-h" | "--help" if inline.is_none() => return Ok(None),
+            "-v" | "--verbose" if inline.is_none() && !options.verbose => {
+                options.verbose = true;
+            }
             "-e" | "--english" | "-u" | "--urdu" if inline.is_none() => {
                 let language = if matches!(flag, "-u" | "--urdu") {
                     Language::Urdu
@@ -97,15 +102,17 @@ fn run() -> Result<(), String> {
         recipe_bits = recipe_bits.min(phrase.recipe_bits);
         writeln!(out, "{}", phrase.value).map_err(|e| e.to_string())?;
     }
-    // Round down rather than overstate the strength.
-    writeln!(
-        out,
-        "Strength (minimum per passphrase): character-space {:.0} bits; recipe-aware {:.0} bits",
-        character_bits.floor(),
-        recipe_bits.floor()
-    )
-    .map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
+    if options.verbose || options.count.is_some() {
+        // Round down rather than overstate the strength.
+        writeln!(
+            io::stderr().lock(),
+            "Strength (minimum per passphrase): character-space {:.0} bits; recipe-aware {:.0} bits",
+            character_bits.floor(),
+            recipe_bits.floor()
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

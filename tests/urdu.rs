@@ -14,17 +14,17 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha3_512::digest(bytes))
 }
 
-fn check(args: &[&str], count: usize, min: usize, max: usize) {
+fn check(args: &[&str], count: usize, min: usize, max: usize, report: bool) {
     let output = Command::new(BIN).args(args).output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(output.stderr.is_empty());
     let stdout = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(stdout.ends_with('\n'));
     let lines: Vec<_> = stdout.lines().collect();
-    assert_eq!(lines.len(), count + 1);
+    assert_eq!(lines.len(), count);
     let dictionary: BTreeSet<_> = WORDS.lines().collect();
     let alphabet = WORDS
         .chars()
@@ -33,7 +33,7 @@ fn check(args: &[&str], count: usize, min: usize, max: usize) {
     let separators = "0123456789!#%&/-.,;:_*";
     let special = "!#%&/-.,;:_*";
     let mut shortest = usize::MAX;
-    for phrase in &lines[..count] {
+    for phrase in &lines {
         let chars: Vec<_> = phrase.chars().collect();
         let length = chars.len();
         assert!((min..=max).contains(&length));
@@ -58,13 +58,22 @@ fn check(args: &[&str], count: usize, min: usize, max: usize) {
         }
         assert!(words.iter().all(|w| dictionary.contains(w)));
     }
+    if !report {
+        assert!(output.stderr.is_empty());
+        return;
+    }
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    assert!(stderr.ends_with('\n'));
+    let mut summaries = stderr.lines();
+    let summary = summaries.next().unwrap();
+    assert!(summaries.next().is_none());
     let nominal_bits = (shortest as f64
         * ((alphabet.len() + 26 + 10 + special.len()) as f64).log2())
     .floor() as u32;
     let prefix = format!(
         "Strength (minimum per passphrase): character-space {nominal_bits} bits; recipe-aware "
     );
-    let recipe = lines[count]
+    let recipe = summary
         .strip_prefix(&prefix)
         .unwrap()
         .strip_suffix(" bits")
@@ -76,17 +85,40 @@ fn check(args: &[&str], count: usize, min: usize, max: usize) {
 
 #[test]
 fn urdu_cli_options_and_utf8_stdout() {
-    check(&["-u"], 1, 35, 52);
-    check(&["--urdu", "-c"], 35, 35, 52);
-    check(&["--urdu", "--count=100", "--max-length=35"], 100, 35, 35);
+    check(&["-u"], 1, 35, 52, false);
+    check(&["--urdu", "-c"], 35, 35, 52, true);
+    check(
+        &["--urdu", "--count=100", "--max-length=35"],
+        100,
+        35,
+        35,
+        true,
+    );
+}
+
+#[test]
+fn urdu_verbose_and_explicit_single_count_reporting() {
+    check(&["-u", "-v"], 1, 35, 52, true);
+    check(&["--urdu", "--verbose"], 1, 35, 52, true);
+    check(&["-u", "-c", "1"], 1, 35, 52, true);
+    check(&["--urdu", "--count=1"], 1, 35, 52, true);
+    check(&["-u", "-c", "5", "-v"], 5, 35, 52, true);
+    check(&["--urdu", "--verbose", "--count"], 35, 35, 52, true);
+    check(&["-u", "-c", "-v"], 35, 35, 52, true);
 }
 
 #[test]
 fn unicode_scalar_length_boundaries() {
     for cap in [4, 5, 8, 12, 34, 35] {
-        check(&["-u", "-m", &cap.to_string(), "-c", "4"], 4, cap, cap);
+        check(
+            &["-u", "-m", &cap.to_string(), "-c", "4"],
+            4,
+            cap,
+            cap,
+            true,
+        );
     }
-    check(&["-u", "-m", "255", "-c", "4"], 4, 35, 255);
+    check(&["-u", "-m", "255", "-c", "4"], 4, 35, 255, true);
 }
 
 #[test]
